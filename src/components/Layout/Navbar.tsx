@@ -2,19 +2,19 @@ import React from 'react';
 import { Shield } from 'lucide-react';
 
 export const Navbar: React.FC = () => {
-    return (
-        <nav className="glass-panel navbar">
-            <div className="logo-container">
-                <Shield size={32} color="var(--accent-color)" />
-                <span className="logo-text">BlockCert</span>
-            </div>
-            <div className="links">
-                <a href="#" className="nav-link active">Home</a>
-                <a href="#" className="nav-link">About</a>
-                <button className="btn-secondary connect-wallet">Connect Wallet</button>
-            </div>
+  return (
+    <nav className="glass-panel navbar">
+      <div className="logo-container">
+        <Shield size={32} color="var(--accent-color)" />
+        <span className="logo-text">CertifyX</span>
+      </div>
+      <div className="links">
+        <a href="#" className="nav-link active">Home</a>
+        <a href="#" className="nav-link">About</a>
+        <button className="btn-secondary connect-wallet">Connect Wallet</button>
+      </div>
 
-            <style>{`
+      <style>{`
         .navbar {
           display: flex;
           justify-content: space-between;
@@ -54,6 +54,6 @@ export const Navbar: React.FC = () => {
           padding: 0.6em 1.2em;
         }
       `}</style>
-        </nav>
-    );
+    </nav>
+  );
 };
