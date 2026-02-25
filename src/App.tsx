@@ -2,154 +2,284 @@ import { useState } from 'react';
 import { Navbar } from './components/Layout/Navbar';
 import { Footer } from './components/Layout/Footer';
 import { CertificateUploader } from './components/Features/CertificateUploader';
-// import { ExtractedDataPreview } from './components/Features/ExtractedDataPreview';
 import { VerificationResult } from './components/Features/VerificationResult';
-// import { analyzeCertificate } from './utils/ocr'; // AI Disabled
+import { analyzeCertificate } from './utils/ocr';
 import type { ExtractedData } from './utils/ocr';
-import { generateFileHash } from './utils/crypto';
+import { generateDataHash, generateCertificateId } from './utils/crypto';
+import type { CertificateData } from './utils/crypto';
 import { getContract, getReadOnlyContract } from './utils/blockchain';
 import './App.css';
 
 type AppMode = 'issue' | 'verify';
-type Step = 'upload' | 'manual-input' | 'preview' | 'result';
+type VerifyMethod = 'id' | 'upload';
+type Step = 'input' | 'preview' | 'loading' | 'result';
+
+interface VerificationResultData {
+  isValid: boolean;
+  certificateId: string;
+  dataHash: string;
+  name?: string;
+  course?: string;
+  issuer?: string;
+  issueDate?: string;
+  integrityMatch?: boolean; // recomputed hash === stored hash
+}
 
 function App() {
   const [mode, setMode] = useState<AppMode>('issue');
-  const [step, setStep] = useState<Step>('upload');
-  const [file, setFile] = useState<File | null>(null);
-  const [extractedData, setExtractedData] = useState<ExtractedData | null>(null);
-  const [hash, setHash] = useState<string>('');
+  const [step, setStep] = useState<Step>('input');
   const [isLoading, setIsLoading] = useState(false);
-  const [verificationValid, setVerificationValid] = useState(false);
+  const [loadingMessage, setLoadingMessage] = useState('Processing...');
 
-  // Manual Input State
-  const [manualInputs, setManualInputs] = useState({
-    studentName: '',
-    courseName: '',
+  // Issuance state
+  const [issuanceMethod, setIssuanceMethod] = useState<'manual' | 'upload'>('manual');
+  const [formData, setFormData] = useState({
+    name: '',
+    course: '',
+    issuer: '',
     issueDate: new Date().toISOString().split('T')[0]
   });
+  const [issuedCertId, setIssuedCertId] = useState('');
 
-  const handleFileSelect = async (selectedFile: File) => {
-    setFile(selectedFile);
-    setIsLoading(true);
+  // Verification state
+  const [verifyMethod, setVerifyMethod] = useState<VerifyMethod>('id');
+  const [verifyInput, setVerifyInput] = useState('');
+  const [verificationResult, setVerificationResult] = useState<VerificationResultData | null>(null);
 
-    if (mode === 'issue') {
-      // AI DISABLED: Skip OCR, go to manual input
-      // try {
-      //   const data = await analyzeCertificate(selectedFile);
-      //   setExtractedData(data);
-      //   setStep('preview');
-      // } catch (error) {
-      //   alert('Failed to analyze certificate. Please try again.');
-      //   setFile(null);
-      // } finally {
-      //   setIsLoading(false);
-      // }
+  // AI extraction state
+  const [aiExtracting, setAiExtracting] = useState(false);
+  const [aiExtracted, setAiExtracted] = useState(false);
 
-      setIsLoading(false);
-      setStep('manual-input');
+  // ==================== ISSUANCE FLOW ====================
 
-    } else {
-      // Verify Mode
-      try {
-        const fileHash = await generateFileHash(selectedFile);
-        setHash(fileHash);
-
-        // Blockchain Verification
-        try {
-          const contract = await getReadOnlyContract();
-          const result = await contract.verifyCertificate(fileHash);
-
-          // Result is [isValid, studentName, courseName, issueDate]
-          const [isValid, studentName, courseName, issueDate] = result;
-
-          setVerificationValid(isValid);
-          if (isValid) {
-            setExtractedData({
-              studentName,
-              courseName,
-              issueDate,
-              rawText: "" // Not needed for verification result
-            });
-          }
-          setStep('result');
-        } catch (contractError) {
-          console.error("Contract Error:", contractError);
-          alert("Failed to verify validation on blockchain. Check network.");
-        } finally {
-          setIsLoading(false);
-        }
-
-      } catch (error) {
-        alert('Failed to hash file.');
-        setIsLoading(false);
-      }
+  const handleAIExtract = async (file: File) => {
+    setAiExtracting(true);
+    try {
+      const extracted: ExtractedData = await analyzeCertificate(file);
+      setFormData({
+        name: extracted.name || '',
+        course: extracted.course || '',
+        issuer: extracted.issuer || '',
+        issueDate: extracted.issueDate || new Date().toISOString().split('T')[0]
+      });
+      setAiExtracted(true);
+    } catch {
+      alert("AI extraction failed. Please enter details manually.");
+    } finally {
+      setAiExtracting(false);
     }
   };
 
-  const handleIssueConfirm = async () => {
-    if (!file) return;
-    // content of manual inputs
-    const dataToIssue = { ...manualInputs };
-
-    if (!dataToIssue.studentName || !dataToIssue.courseName) {
-      alert("Please fill in all details.");
+  const handleIssueCertificate = async () => {
+    if (!formData.name || !formData.course || !formData.issuer) {
+      alert("Please fill in Name, Course, and Issuer.");
       return;
     }
 
     setIsLoading(true);
+    setLoadingMessage('Generating certificate ID...');
+    setStep('loading');
 
     try {
-      const fileHash = await generateFileHash(file);
-      setHash(fileHash);
+      // Step 1: Generate certificateId
+      const certId = generateCertificateId();
 
-      // Blockchain Transaction
+      // Step 2: Build certificate data object
+      const certData: CertificateData = {
+        certificateId: certId,
+        name: formData.name.trim(),
+        course: formData.course.trim(),
+        issuer: formData.issuer.trim(),
+        issueDate: formData.issueDate.trim()
+      };
+
+      // Step 3: Generate deterministic hash
+      setLoadingMessage('Computing data hash...');
+      const dataHash = await generateDataHash(certData);
+
+      // Step 4: Store on blockchain
+      setLoadingMessage('Storing on blockchain (confirm in MetaMask)...');
       const contract = await getContract();
       const tx = await contract.issueCertificate(
-        fileHash,
-        dataToIssue.studentName,
-        dataToIssue.courseName,
-        dataToIssue.issueDate
+        certData.certificateId,
+        certData.name,
+        certData.course,
+        certData.issuer,
+        certData.issueDate,
+        dataHash
       );
 
-      console.log("Transaction sent:", tx.hash);
-      await tx.wait(); // Wait for confirmation
+      setLoadingMessage('Waiting for confirmation...');
+      await tx.wait();
 
-      // Update extractedData for result view
-      setExtractedData({
-        ...dataToIssue,
-        rawText: "Manual Entry"
+      // Step 5: Show success
+      setIssuedCertId(certId);
+      setVerificationResult({
+        isValid: true,
+        certificateId: certId,
+        dataHash: dataHash,
+        name: certData.name,
+        course: certData.course,
+        issuer: certData.issuer,
+        issueDate: certData.issueDate
       });
-
-      setVerificationValid(true); // Successfully issued
       setStep('result');
 
-    } catch (error) {
-      console.error(error);
-      alert("Transaction failed! Make sure you are on Sepolia and have ETH.");
+    } catch (error: any) {
+      const msg = error?.reason || error?.message || "Unknown error";
+      alert(`Issuance failed: ${msg}`);
+      setStep('input');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const resetFlow = () => {
-    setStep('upload');
-    setFile(null);
-    setExtractedData(null);
-    setHash('');
-    setVerificationValid(false);
-    setManualInputs({
-      studentName: '',
-      courseName: '',
-      issueDate: new Date().toISOString().split('T')[0]
-    });
+  // ==================== VERIFICATION FLOW ====================
+
+  const handleVerifyById = async () => {
+    const certId = verifyInput.trim();
+    if (!certId) {
+      alert("Please enter a Certificate ID");
+      return;
+    }
+
+    setIsLoading(true);
+    setLoadingMessage('Looking up certificate on blockchain...');
+    setStep('loading');
+
+    try {
+      const contract = await getReadOnlyContract();
+      const result = await contract.verifyCertificate(certId);
+
+      const [isValid, name, course, issuer, issueDate, storedHash] = result;
+
+      if (!isValid) {
+        setVerificationResult({
+          isValid: false,
+          certificateId: certId,
+          dataHash: ''
+        });
+        setStep('result');
+        return;
+      }
+
+      // Recompute hash from returned data to check integrity
+      setLoadingMessage('Verifying data integrity...');
+      const certData: CertificateData = {
+        certificateId: certId,
+        name,
+        course,
+        issuer,
+        issueDate
+      };
+      const recomputedHash = await generateDataHash(certData);
+      const integrityMatch = recomputedHash === storedHash;
+
+      setVerificationResult({
+        isValid: true,
+        certificateId: certId,
+        dataHash: storedHash,
+        name,
+        course,
+        issuer,
+        issueDate,
+        integrityMatch
+      });
+      setStep('result');
+
+    } catch {
+      alert("Failed to verify. Check your network connection.");
+      setStep('input');
+    } finally {
+      setIsLoading(false);
+    }
   };
+
+  const handleVerifyByUpload = async (file: File) => {
+    setIsLoading(true);
+    setLoadingMessage('Extracting data with AI...');
+    setStep('loading');
+
+    try {
+      const extracted = await analyzeCertificate(file);
+
+      if (extracted.certificateId) {
+        // Found a certificate ID in the file → verify it
+        setVerifyInput(extracted.certificateId);
+        setLoadingMessage(`Found ID: ${extracted.certificateId}. Verifying...`);
+
+        const contract = await getReadOnlyContract();
+        const result = await contract.verifyCertificate(extracted.certificateId);
+        const [isValid, name, course, issuer, issueDate, storedHash] = result;
+
+        if (!isValid) {
+          setVerificationResult({
+            isValid: false,
+            certificateId: extracted.certificateId,
+            dataHash: ''
+          });
+          setStep('result');
+          return;
+        }
+
+        const certData: CertificateData = {
+          certificateId: extracted.certificateId,
+          name,
+          course,
+          issuer,
+          issueDate
+        };
+        const recomputedHash = await generateDataHash(certData);
+
+        setVerificationResult({
+          isValid: true,
+          certificateId: extracted.certificateId,
+          dataHash: storedHash,
+          name,
+          course,
+          issuer,
+          issueDate,
+          integrityMatch: recomputedHash === storedHash
+        });
+        setStep('result');
+
+      } else {
+        // No ID found — show extracted data and prompt manual ID entry
+        alert("No Certificate ID found in the document. Please enter the ID manually.");
+        setVerifyMethod('id');
+        setStep('input');
+      }
+
+    } catch {
+      alert("Failed to process the uploaded file.");
+      setStep('input');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // ==================== RESET ====================
+
+  const resetFlow = () => {
+    setStep('input');
+    setIsLoading(false);
+    setFormData({ name: '', course: '', issuer: '', issueDate: new Date().toISOString().split('T')[0] });
+    setVerifyInput('');
+    setVerificationResult(null);
+    setIssuedCertId('');
+    setAiExtracted(false);
+    setAiExtracting(false);
+    setIssuanceMethod('manual');
+  };
+
+  // ==================== RENDER ====================
 
   return (
     <>
       <Navbar />
 
       <main>
+        {/* Mode Switcher */}
         <div className="mode-switcher glass-panel">
           <button
             className={`mode-btn ${mode === 'issue' ? 'active' : ''}`}
@@ -167,80 +297,148 @@ function App() {
 
         <div className="content-area">
           <h1>
-            {mode === 'issue' ? 'Issue New Certificate' : 'Verify Authenticity'}
+            {mode === 'issue' ? 'Issue New Certificate' : 'Verify Certificate'}
           </h1>
           <p className="subtitle">
             {mode === 'issue'
-              ? 'Upload a certificate and enter details to secure it on the blockchain.'
-              : 'Upload a document to check its immutable validity record.'}
+              ? 'Enter details manually or let AI extract from a certificate file. Secured permanently on blockchain.'
+              : 'Verify authenticity using a Certificate ID or upload the certificate file.'}
           </p>
 
-          <div style={{ marginTop: '3rem' }}>
-            {step === 'upload' && (
-              <div style={{ position: 'relative' }}>
-                {isLoading && <div className="loading-overlay">Processing...</div>}
-                <CertificateUploader onFileSelect={handleFileSelect} />
+          <div style={{ marginTop: '2rem' }}>
+
+            {/* ==================== ISSUANCE UI ==================== */}
+            {mode === 'issue' && step === 'input' && (
+              <div className="glass-panel form-container">
+                {/* Issuance method tabs */}
+                <div className="method-tabs">
+                  <button
+                    className={`tab-btn ${issuanceMethod === 'manual' ? 'active' : ''}`}
+                    onClick={() => { setIssuanceMethod('manual'); setAiExtracted(false); }}
+                  >
+                    Manual Entry
+                  </button>
+                  <button
+                    className={`tab-btn ${issuanceMethod === 'upload' ? 'active' : ''}`}
+                    onClick={() => setIssuanceMethod('upload')}
+                  >
+                    AI Extract from File
+                  </button>
+                </div>
+
+                {/* AI Upload section */}
+                {issuanceMethod === 'upload' && !aiExtracted && (
+                  <div style={{ marginBottom: '1.5rem' }}>
+                    {aiExtracting ? (
+                      <div className="ai-loading">
+                        <div className="spinner" />
+                        <p>AI is extracting certificate data...</p>
+                      </div>
+                    ) : (
+                      <CertificateUploader onFileSelect={handleAIExtract} />
+                    )}
+                  </div>
+                )}
+
+                {aiExtracted && (
+                  <div className="ai-badge">
+                    AI Extraction Complete — Please verify the details below
+                  </div>
+                )}
+
+                {/* Form fields (always visible in manual, shown after AI extract) */}
+                {(issuanceMethod === 'manual' || aiExtracted) && (
+                  <>
+                    <div className="form-group">
+                      <label>Name</label>
+                      <input
+                        type="text"
+                        value={formData.name}
+                        onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                        placeholder="e.g. Satvik Srivastava"
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Course / Program</label>
+                      <input
+                        type="text"
+                        value={formData.course}
+                        onChange={(e) => setFormData({ ...formData, course: e.target.value })}
+                        placeholder="e.g. Blockchain Workshop"
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Issuer</label>
+                      <input
+                        type="text"
+                        value={formData.issuer}
+                        onChange={(e) => setFormData({ ...formData, issuer: e.target.value })}
+                        placeholder="e.g. COE AI Skills Lab"
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Issue Date</label>
+                      <input
+                        type="date"
+                        value={formData.issueDate}
+                        onChange={(e) => setFormData({ ...formData, issueDate: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="form-actions">
+                      <button className="btn-secondary" onClick={resetFlow}>Clear</button>
+                      <button className="btn-primary" onClick={handleIssueCertificate} disabled={isLoading}>
+                        Issue to Blockchain
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
-            {step === 'manual-input' && (
-              <div className="glass-panel" style={{ maxWidth: '500px', margin: '0 auto', textAlign: 'left' }}>
-                <h3>Enter Certificate Details</h3>
-                <div className="form-group" style={{ marginBottom: '1rem' }}>
-                  <label>Student Name</label>
+            {/* ==================== VERIFICATION UI ==================== */}
+            {mode === 'verify' && step === 'input' && (
+              <div className="glass-panel form-container">
+                <div className="form-group">
+                  <label>Certificate ID</label>
                   <input
                     type="text"
-                    value={manualInputs.studentName}
-                    onChange={(e) => setManualInputs({ ...manualInputs, studentName: e.target.value })}
-                    placeholder="e.g. John Doe"
+                    value={verifyInput}
+                    onChange={(e) => setVerifyInput(e.target.value)}
+                    placeholder="e.g. CERTX-2026-123456"
+                    onKeyDown={(e) => e.key === 'Enter' && handleVerifyById()}
                   />
                 </div>
-                <div className="form-group" style={{ marginBottom: '1rem' }}>
-                  <label>Course Name</label>
-                  <input
-                    type="text"
-                    value={manualInputs.courseName}
-                    onChange={(e) => setManualInputs({ ...manualInputs, courseName: e.target.value })}
-                    placeholder="e.g. Blockchain 101"
-                  />
-                </div>
-                <div className="form-group" style={{ marginBottom: '2rem' }}>
-                  <label>Issue Date</label>
-                  <input
-                    type="date"
-                    value={manualInputs.issueDate}
-                    onChange={(e) => setManualInputs({ ...manualInputs, issueDate: e.target.value })}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', gap: '1rem', justifyContent: 'flex-end' }}>
-                  <button className="btn-secondary" onClick={resetFlow}>Cancel</button>
-                  <button className="btn-primary" onClick={handleIssueConfirm} disabled={isLoading}>
-                    {isLoading ? 'Confirming...' : 'Issue to Blockchain'}
+                <div className="form-actions">
+                  <button className="btn-primary" onClick={handleVerifyById} disabled={isLoading}>
+                    Verify
                   </button>
                 </div>
               </div>
             )}
 
-            {/* ExtractedDataPreview removed for manual flow */}
-            {/* {step === 'preview' && extractedData && (
-              <ExtractedDataPreview
-                data={extractedData}
-                onConfirm={handleIssueConfirm}
-                onRetry={resetFlow}
-                isLoading={isLoading}
-              />
-            )} */}
+            {/* ==================== LOADING STATE ==================== */}
+            {step === 'loading' && (
+              <div className="glass-panel loading-container">
+                <div className="spinner large" />
+                <p className="loading-text">{loadingMessage}</p>
+              </div>
+            )}
 
-            {step === 'result' && (
+            {/* ==================== RESULT ==================== */}
+            {step === 'result' && verificationResult && (
               <VerificationResult
-                isValid={verificationValid}
-                hash={hash}
-                metadata={extractedData ? {
-                  studentName: extractedData.studentName,
-                  courseName: extractedData.courseName,
-                  issueDate: extractedData.issueDate
+                isValid={verificationResult.isValid}
+                certificateId={verificationResult.certificateId}
+                dataHash={verificationResult.dataHash}
+                metadata={verificationResult.isValid ? {
+                  name: verificationResult.name || '',
+                  course: verificationResult.course || '',
+                  issuer: verificationResult.issuer || '',
+                  issueDate: verificationResult.issueDate || ''
                 } : undefined}
+                integrityMatch={verificationResult.integrityMatch}
+                isIssuance={mode === 'issue'}
                 onReset={resetFlow}
               />
             )}
@@ -249,48 +447,6 @@ function App() {
       </main>
 
       <Footer />
-
-      <style>{`
-        .mode-switcher {
-          display: inline-flex;
-          padding: 0.5rem;
-          gap: 0.5rem;
-          margin-bottom: 2rem;
-          border-radius: 12px;
-        }
-        .mode-btn {
-          background: transparent;
-          border: none;
-          padding: 0.6em 1.5em;
-          border-radius: 8px;
-          color: var(--text-muted);
-          font-weight: 600;
-        }
-        .mode-btn.active {
-          background: rgba(255, 255, 255, 0.1);
-          color: white;
-          box-shadow: 0 2px 10px rgba(0,0,0,0.2);
-        }
-        .subtitle {
-          color: var(--text-muted);
-          max-width: 600px;
-          margin: 0 auto;
-          line-height: 1.6;
-        }
-        .loading-overlay {
-          position: absolute;
-          inset: 0;
-          background: rgba(0,0,0,0.7);
-          z-index: 10;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          border-radius: 16px;
-          backdrop-filter: blur(4px);
-          font-weight: 600;
-          font-size: 1.2rem;
-        }
-      `}</style>
     </>
   );
 }

@@ -1,27 +1,27 @@
 import { ethers } from 'ethers';
 
-const CONTRACT_ADDRESS = "0x691F9426896586F5104cB0E03479E54a51bD8BA9";
-const SEPOLIA_CHAIN_ID = '0xaa36a7'; // 11155111
+const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS;
+const SEPOLIA_CHAIN_ID = import.meta.env.VITE_CHAIN_ID || '0xaa36a7';
 const ALCHEMY_RPC_URL = import.meta.env.VITE_ALCHEMY_RPC_URL;
 
+if (!CONTRACT_ADDRESS) {
+  throw new Error('VITE_CONTRACT_ADDRESS is not set. Check your .env file.');
+}
+
 const CONTRACT_ABI = [
-    "function issueCertificate(string memory _hash, string memory _studentName, string memory _courseName, string memory _issueDate) public",
-    "function verifyCertificate(string memory _hash) public view returns (bool isValid, string memory studentName, string memory courseName, string memory issueDate)",
-    "event CertificateIssued(string indexed certificateHash, address indexed issuer, string studentName)"
+    "function issueCertificate(string _id, string _name, string _course, string _issuer, string _issueDate, string _dataHash) public",
+    "function verifyCertificate(string _id) public view returns (bool, string, string, string, string, string)"
 ];
 
 export const getContract = async (signerOrProvider?: ethers.Signer | ethers.Provider) => {
     if (!signerOrProvider) {
         if (typeof window !== 'undefined' && window.ethereum) {
-            // Enforce Sepolia Network
             try {
                 await window.ethereum.request({
                     method: 'wallet_switchEthereumChain',
                     params: [{ chainId: SEPOLIA_CHAIN_ID }],
                 });
             } catch (switchError: any) {
-                // This calculation is to satisfy typescript 'any' usage if strict mode is on
-                console.error("Failed to switch network", switchError);
                 if (switchError.code === 4902) {
                     alert("Sepolia network not found in your wallet. Please add it.");
                 }
@@ -41,11 +41,10 @@ export const getReadOnlyContract = async () => {
     // 1. Try Alchemy RPC first (independent of wallet)
     try {
         const provider = new ethers.JsonRpcProvider(ALCHEMY_RPC_URL);
-        // Test connection
         await provider.getNetwork();
         return new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, provider);
-    } catch (error) {
-        console.warn("Alchemy RPC failed, falling back to wallet provider", error);
+    } catch {
+        // Alchemy RPC unavailable, fall back to wallet provider
     }
 
     // 2. Fallback to Wallet Provider
@@ -55,7 +54,7 @@ export const getReadOnlyContract = async () => {
     }
 
     throw new Error("No Ethereum provider found and RPC failed.");
-}
+};
 
 declare global {
     interface Window {

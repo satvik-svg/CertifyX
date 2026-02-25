@@ -11,7 +11,6 @@ export const Navbar: React.FC = () => {
       <div className="links">
         <a href="#" className="nav-link active">Home</a>
         <a href="#" className="nav-link">About</a>
-        <button className="btn-secondary connect-wallet">Connect Wallet</button>
       </div>
 
       <style>{`
