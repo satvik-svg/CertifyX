@@ -11,7 +11,6 @@ import { getContract, getReadOnlyContract } from './utils/blockchain';
 import './App.css';
 
 type AppMode = 'issue' | 'verify';
-type VerifyMethod = 'id' | 'upload';
 type Step = 'input' | 'preview' | 'loading' | 'result';
 
 interface VerificationResultData {
@@ -39,10 +38,7 @@ function App() {
     issuer: '',
     issueDate: new Date().toISOString().split('T')[0]
   });
-  const [issuedCertId, setIssuedCertId] = useState('');
-
   // Verification state
-  const [verifyMethod, setVerifyMethod] = useState<VerifyMethod>('id');
   const [verifyInput, setVerifyInput] = useState('');
   const [verificationResult, setVerificationResult] = useState<VerificationResultData | null>(null);
 
@@ -113,7 +109,6 @@ function App() {
       await tx.wait();
 
       // Step 5: Show success
-      setIssuedCertId(certId);
       setVerificationResult({
         isValid: true,
         certificateId: certId,
@@ -195,68 +190,7 @@ function App() {
     }
   };
 
-  const handleVerifyByUpload = async (file: File) => {
-    setIsLoading(true);
-    setLoadingMessage('Extracting data with AI...');
-    setStep('loading');
 
-    try {
-      const extracted = await analyzeCertificate(file);
-
-      if (extracted.certificateId) {
-        // Found a certificate ID in the file → verify it
-        setVerifyInput(extracted.certificateId);
-        setLoadingMessage(`Found ID: ${extracted.certificateId}. Verifying...`);
-
-        const contract = await getReadOnlyContract();
-        const result = await contract.verifyCertificate(extracted.certificateId);
-        const [isValid, name, course, issuer, issueDate, storedHash] = result;
-
-        if (!isValid) {
-          setVerificationResult({
-            isValid: false,
-            certificateId: extracted.certificateId,
-            dataHash: ''
-          });
-          setStep('result');
-          return;
-        }
-
-        const certData: CertificateData = {
-          certificateId: extracted.certificateId,
-          name,
-          course,
-          issuer,
-          issueDate
-        };
-        const recomputedHash = await generateDataHash(certData);
-
-        setVerificationResult({
-          isValid: true,
-          certificateId: extracted.certificateId,
-          dataHash: storedHash,
-          name,
-          course,
-          issuer,
-          issueDate,
-          integrityMatch: recomputedHash === storedHash
-        });
-        setStep('result');
-
-      } else {
-        // No ID found — show extracted data and prompt manual ID entry
-        alert("No Certificate ID found in the document. Please enter the ID manually.");
-        setVerifyMethod('id');
-        setStep('input');
-      }
-
-    } catch {
-      alert("Failed to process the uploaded file.");
-      setStep('input');
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   // ==================== RESET ====================
 
@@ -266,7 +200,6 @@ function App() {
     setFormData({ name: '', course: '', issuer: '', issueDate: new Date().toISOString().split('T')[0] });
     setVerifyInput('');
     setVerificationResult(null);
-    setIssuedCertId('');
     setAiExtracted(false);
     setAiExtracting(false);
     setIssuanceMethod('manual');

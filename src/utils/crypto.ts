@@ -18,7 +18,7 @@ export const generateDataHash = async (data: CertificateData): Promise<string> =
     const normalized: Record<string, string> = {};
     const sortedKeys = Object.keys(data).sort();
     for (const key of sortedKeys) {
-        normalized[key] = (data as Record<string, string>)[key].trim();
+        normalized[key] = (data as unknown as Record<string, string>)[key].trim();
     }
 
     const jsonString = JSON.stringify(normalized);
