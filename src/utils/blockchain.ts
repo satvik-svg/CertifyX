@@ -4,9 +4,11 @@ const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS;
 const SEPOLIA_CHAIN_ID = import.meta.env.VITE_CHAIN_ID || '0xaa36a7';
 const ALCHEMY_RPC_URL = import.meta.env.VITE_ALCHEMY_RPC_URL;
 
-if (!CONTRACT_ADDRESS) {
-  throw new Error('VITE_CONTRACT_ADDRESS is not set. Check your .env file.');
-}
+const ensureConfig = () => {
+  if (!CONTRACT_ADDRESS) {
+    throw new Error('VITE_CONTRACT_ADDRESS is not set. Check your .env file.');
+  }
+};
 
 const CONTRACT_ABI = [
     "function issueCertificate(string _id, string _name, string _course, string _issuer, string _issueDate, string _dataHash) public",
@@ -14,6 +16,7 @@ const CONTRACT_ABI = [
 ];
 
 export const getContract = async (signerOrProvider?: ethers.Signer | ethers.Provider) => {
+    ensureConfig();
     if (!signerOrProvider) {
         if (typeof window !== 'undefined' && window.ethereum) {
             try {
@@ -38,6 +41,7 @@ export const getContract = async (signerOrProvider?: ethers.Signer | ethers.Prov
 };
 
 export const getReadOnlyContract = async () => {
+    ensureConfig();
     // 1. Try Alchemy RPC first (independent of wallet)
     try {
         const provider = new ethers.JsonRpcProvider(ALCHEMY_RPC_URL);
